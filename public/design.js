@@ -1,34 +1,17 @@
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const categories=["posters","logos","album-artwork","motion-graphics"];
+const galleryOf=p=>{const type=(p.mediaType||"").toLowerCase();const video=type.startsWith("video")||/\.(mp4|webm|mov)(?:$|\?)/i.test(p.media||"");return [video?p.thumbnail:(p.media||p.thumbnail),...(Array.isArray(p.images)?p.images:[])].filter(Boolean);};
 function mediaMarkup(p){const url=p.media||p.thumbnail;if(!url)return '<div class="project-placeholder">MEDIA PREVIEW</div>';const type=(p.mediaType||"").toLowerCase();if(type.startsWith("video")||/\.(mp4|webm|mov)(?:$|\?)/i.test(url))return `<video src="${esc(url)}" ${p.thumbnail?`poster="${esc(p.thumbnail)}"`:""} muted playsinline controls preload="metadata"></video>`;return `<img src="${esc(url)}" alt="${esc(p.title)}" loading="lazy">`;}
-async function loadDesign(){let projects=[];try{const r=await fetch("/api/design",{cache:"no-store"});if(r.ok)projects=await r.json();}catch{}for(const category of categories){const items=projects.filter(p=>p.category===category).sort((a,b)=>(Number(a.order)||0)-(Number(b.order)||0)||(Number(b.year)||0)-(Number(a.year)||0));const grid=document.querySelector(`[data-category="${category}"]`);document.querySelector(`[data-count="${category}"]`).textContent=`${String(items.length).padStart(2,"0")} PROJECT${items.length===1?"":"S"}`;grid.innerHTML=items.length?items.map(p=>`<article class="project-card"><div class="project-media">${mediaMarkup(p)}</div><div class="project-meta"><div class="project-title">${esc(p.title)}</div><span class="project-year">${esc(p.year||"")}</span></div>${p.description?`<p class="project-description">${esc(p.description)}</p>`:""}</article>`).join(""):'<p class="no-projects">PROJECTS WILL APPEAR HERE.</p>';}}
-// Click a design image to view it at full size; click it again (or outside it) to close.
-function ensureLightbox(){
-  let box=document.querySelector(".design-lightbox");
-  if(box)return box;
-  box=document.createElement("div");
-  box.className="design-lightbox";
-  box.hidden=true;
-  box.setAttribute("role","dialog");
-  box.setAttribute("aria-modal","true");
-  box.setAttribute("aria-label","Expanded design image");
-  box.innerHTML='<button class="design-lightbox-close" type="button" aria-label="Close expanded image">×</button><img alt="">';
-  document.body.appendChild(box);
-  const close=()=>{box.hidden=true;document.body.classList.remove("lightbox-open");};
-  box.addEventListener("click",close);
-  box.querySelector("img").addEventListener("click",e=>{e.stopPropagation();close();});
-  box.querySelector(".design-lightbox-close").addEventListener("click",close);
-  document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!box.hidden)close();});
-  return box;
-}
-document.addEventListener("click",e=>{
-  const thumb=e.target.closest(".project-media img");
-  if(!thumb)return;
-  const box=ensureLightbox();
-  const full=box.querySelector("img");
-  full.src=thumb.currentSrc||thumb.src;
-  full.alt=thumb.alt||"Expanded design image";
-  box.hidden=false;
-  document.body.classList.add("lightbox-open");
-});
+async function loadDesign(){let projects=[];try{const r=await fetch("/api/design",{cache:"no-store"});if(r.ok)projects=await r.json();}catch{}for(const category of categories){const items=projects.filter(p=>p.category===category).sort((a,b)=>(Number(a.order)||0)-(Number(b.order)||0)||(Number(b.year)||0)-(Number(a.year)||0));const grid=document.querySelector(`[data-category="${category}"]`);document.querySelector(`[data-count="${category}"]`).textContent=`${String(items.length).padStart(2,"0")} PROJECT${items.length===1?"":"S"}`;grid.innerHTML=items.length?items.map(p=>{const urls=galleryOf(p);return `<article class="project-card" data-gallery='${esc(JSON.stringify(urls))}'><div class="project-media">${mediaMarkup(p)}</div><div class="project-meta"><div class="project-title">${esc(p.title)}</div><span class="project-year">${esc(p.year||"")}</span></div>${p.description?`<p class="project-description">${esc(p.description)}</p>`:""}</article>`;}).join(""):'<p class="no-projects">PROJECTS WILL APPEAR HERE.</p>';}}
+function ensureLightbox(){let box=document.querySelector(".design-lightbox");if(box)return box;box=document.createElement("div");box.className="design-lightbox";box.hidden=true;box.setAttribute("role","dialog");box.setAttribute("aria-modal","true");box.setAttribute("aria-label","Project image gallery");box.innerHTML='<button class="design-lightbox-close" type="button" aria-label="Close gallery">×</button><button class="design-lightbox-arrow design-lightbox-prev" type="button" aria-label="Previous image">‹</button><div class="design-lightbox-stage"><img alt=""></div><button class="design-lightbox-arrow design-lightbox-next" type="button" aria-label="Next image">›</button><span class="design-lightbox-count" aria-live="polite"></span>';
+ document.body.appendChild(box);box.addEventListener("click",e=>{if(e.target===box)closeGallery();});box.querySelector(".design-lightbox-close").addEventListener("click",closeGallery);box.querySelector(".design-lightbox-prev").addEventListener("click",()=>step(-1));box.querySelector(".design-lightbox-next").addEventListener("click",()=>step(1));box.addEventListener("touchstart",e=>{box._touchX=e.changedTouches[0].clientX;},{passive:true});box.addEventListener("touchend",e=>{if(box._touchX==null)return;const dx=e.changedTouches[0].clientX-box._touchX;if(Math.abs(dx)>45)step(dx<0?1:-1);box._touchX=null;},{passive:true});return box;}
+let gallery=[],galleryIndex=0,hoverTimers=new WeakMap();
+function paintGallery(direction=0){const box=ensureLightbox(),img=box.querySelector(".design-lightbox-stage img");img.classList.remove("slide-in-left","slide-in-right");void img.offsetWidth;img.src=gallery[galleryIndex];img.alt=`Project image ${galleryIndex+1} of ${gallery.length}`;img.classList.add(direction<0?"slide-in-left":"slide-in-right");box.querySelector(".design-lightbox-count").textContent=`${String(galleryIndex+1).padStart(2,"0")} / ${String(gallery.length).padStart(2,"0")}`;box.querySelector(".design-lightbox-prev").hidden=gallery.length<2;box.querySelector(".design-lightbox-next").hidden=gallery.length<2;}
+function openGallery(urls,index=0){gallery=urls;galleryIndex=index;const box=ensureLightbox();paintGallery();box.hidden=false;document.body.classList.add("lightbox-open");}
+function closeGallery(){const box=document.querySelector(".design-lightbox");if(box)box.hidden=true;document.body.classList.remove("lightbox-open");}
+function step(dir){if(gallery.length<2)return;galleryIndex=(galleryIndex+dir+gallery.length)%gallery.length;paintGallery(dir);}
+document.addEventListener("keydown",e=>{const box=document.querySelector(".design-lightbox");if(!box||box.hidden)return;if(e.key==="Escape")closeGallery();if(e.key==="ArrowLeft")step(-1);if(e.key==="ArrowRight")step(1);});
+document.addEventListener("pointerover",e=>{const card=e.target.closest?.(".project-card");if(!card||card.contains(e.relatedTarget))return;const urls=JSON.parse(card.dataset.gallery||"[]");if(urls.length<2)return;const img=card.querySelector(".project-media img");if(!img)return;let i=0;clearInterval(hoverTimers.get(card));const timer=setInterval(()=>{i=(i+1)%urls.length;img.src=urls[i];},1000);hoverTimers.set(card,timer);});
+document.addEventListener("pointerout",e=>{const card=e.target.closest?.(".project-card");if(!card||card.contains(e.relatedTarget))return;clearInterval(hoverTimers.get(card));hoverTimers.delete(card);const img=card.querySelector(".project-media img"),urls=JSON.parse(card.dataset.gallery||"[]");if(img&&urls.length)img.src=urls[0];});
+document.addEventListener("click",e=>{const thumb=e.target.closest(".project-media img");if(!thumb)return;const card=thumb.closest(".project-card");const urls=JSON.parse(card?.dataset.gallery||"[]");if(urls.length)openGallery(urls,0);});
 loadDesign();

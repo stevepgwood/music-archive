@@ -102,21 +102,25 @@ async function addDesign(request,env){
   const b=await request.json().catch(()=>({})),s=v=>String(v??"").trim();
   if(!s(b.title)||!DESIGN_CATEGORIES.has(b.category)||!/^design\/[\w.-]+$/.test(b.media||"")||!await env.BUCKET.head(b.media))return json({error:"A title, valid category, and uploaded media file are required."},400);
   if(b.thumbnail&&(!/^design\/[\w.-]+$/.test(b.thumbnail)||!await env.BUCKET.head(b.thumbnail)))return json({error:"Thumbnail file is missing or invalid."},400);
-  const items=await readDesign(env),item={id:crypto.randomUUID(),title:s(b.title),category:b.category,description:s(b.description),year:s(b.year),order:Number(b.order)||0,media:"/media/"+b.media,thumbnail:b.thumbnail?"/media/"+b.thumbnail:"",mediaType:s(b.mediaType)};
+  const images=Array.isArray(b.images)?b.images:[];
+  if(images.length>7||images.some(k=>!/^design\/[\w.-]+$/.test(k)))return json({error:"Add no more than 7 valid additional images."},400);
+  for(const key of images)if(!await env.BUCKET.head(key))return json({error:"One of the additional images is missing."},400);
+  const items=await readDesign(env),item={id:crypto.randomUUID(),title:s(b.title),category:b.category,description:s(b.description),year:s(b.year),order:Number(b.order)||0,media:"/media/"+b.media,thumbnail:b.thumbnail?"/media/"+b.thumbnail:"",mediaType:s(b.mediaType),images:images.map(k=>"/media/"+k)};
   items.push(item);await writeDesign(env,items);return json(item);
 }
 async function updateDesign(request,env,id){
   const b=await request.json().catch(()=>({})),items=await readDesign(env),p=items.find(x=>x.id===id);if(!p)return json({error:"Project not found."},404);
-  const old=[p.media,p.thumbnail],s=v=>String(v??"").trim();
+  const old=[p.media,p.thumbnail,...(Array.isArray(p.images)?p.images:[])],s=v=>String(v??"").trim();
   for(const k of ["title","description","year","mediaType"]){if(b[k]!==undefined)p[k]=s(b[k]);}
   if(b.category!==undefined){if(!DESIGN_CATEGORIES.has(b.category))return json({error:"Invalid category."},400);p.category=b.category;}
   if(b.order!==undefined)p.order=Number(b.order)||0;
   if(b.media!==undefined){if(!/^design\/[\w.-]+$/.test(b.media)||!await env.BUCKET.head(b.media))return json({error:"Replacement media file is missing or invalid."},400);p.media="/media/"+b.media;}
   if(b.thumbnail!==undefined){if(b.thumbnail&&(!/^design\/[\w.-]+$/.test(b.thumbnail)||!await env.BUCKET.head(b.thumbnail)))return json({error:"Thumbnail file is missing or invalid."},400);p.thumbnail=b.thumbnail?"/media/"+b.thumbnail:"";}
+  if(b.images!==undefined){if(!Array.isArray(b.images)||b.images.length>7||b.images.some(k=>typeof k!=="string"||!/^design\/[\w.-]+$/.test(k)))return json({error:"Add no more than 7 valid additional images."},400);for(const key of b.images)if(!await env.BUCKET.head(key))return json({error:"One of the additional images is missing."},400);p.images=b.images.map(k=>"/media/"+k);}
   if(!p.title)return json({error:"A title is required."},400);await writeDesign(env,items);
-  const used=new Set(items.flatMap(x=>[x.media,x.thumbnail]).filter(Boolean).map(u=>u.replace("/media/","")));for(const u of old)if(u&&u.startsWith("/media/")&&!used.has(u.slice(7)))await env.BUCKET.delete(u.slice(7));return json(p);
+  const used=new Set(items.flatMap(x=>[x.media,x.thumbnail,...(Array.isArray(x.images)?x.images:[])]).filter(Boolean).map(u=>u.replace("/media/","")));for(const u of old)if(u&&u.startsWith("/media/")&&!used.has(u.slice(7)))await env.BUCKET.delete(u.slice(7));return json(p);
 }
-async function removeDesign(env,id){const items=await readDesign(env),p=items.find(x=>x.id===id);if(!p)return json({error:"Project not found."},404);await writeDesign(env,items.filter(x=>x.id!==id));const used=new Set(items.filter(x=>x!==p).flatMap(x=>[x.media,x.thumbnail]).filter(Boolean).map(u=>u.replace("/media/","")));for(const u of [p.media,p.thumbnail])if(u&&u.startsWith("/media/")&&!used.has(u.slice(7)))await env.BUCKET.delete(u.slice(7));return json({ok:true});}
+async function removeDesign(env,id){const items=await readDesign(env),p=items.find(x=>x.id===id);if(!p)return json({error:"Project not found."},404);await writeDesign(env,items.filter(x=>x.id!==id));const used=new Set(items.filter(x=>x!==p).flatMap(x=>[x.media,x.thumbnail,...(Array.isArray(x.images)?x.images:[])]).filter(Boolean).map(u=>u.replace("/media/","")));for(const u of [p.media,p.thumbnail,...(Array.isArray(p.images)?p.images:[])])if(u&&u.startsWith("/media/")&&!used.has(u.slice(7)))await env.BUCKET.delete(u.slice(7));return json({ok:true});}
 
 // Public file server for uploaded audio/artwork/design media, with Range support.
 async function media(request,env,key){
@@ -141,7 +145,7 @@ export default {
     if(m==="GET"){
       if(path==="/api/tracks")return json((await readTracks(env)).map(t=>pub(env,t)),200,{"cache-control":"no-cache"});
       if(path==="/api/site"){const st=await readSite(env);return json({logo:mediaUrl(env,st.logo),banner:mediaUrl(env,st.banner)},200,{"cache-control":"no-cache"});}
-      if(path==="/api/design")return json((await readDesign(env)).map(p=>({...p,media:mediaUrl(env,p.media),thumbnail:mediaUrl(env,p.thumbnail)})),200,{"cache-control":"no-cache"});
+      if(path==="/api/design")return json((await readDesign(env)).map(p=>({...p,media:mediaUrl(env,p.media),thumbnail:mediaUrl(env,p.thumbnail),images:(Array.isArray(p.images)?p.images:[]).map(u=>mediaUrl(env,u))})),200,{"cache-control":"no-cache"});
       if(path.startsWith("/media/"))return media(request,env,path.slice(7));
       if(path.startsWith("/download/"))return download(env,path.slice(10));
     }
